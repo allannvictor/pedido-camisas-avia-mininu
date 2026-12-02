@@ -379,54 +379,51 @@ function gerarRelatorioFornecedor() {
 }
 
 /**
- * Aba "Entrega": uma linha por pedido (pessoa), com as camisas que ela pediu,
- * telefone e a caixinha "Entregue?". A marcação é mantida ao atualizar a lista.
+ * Aba "Entrega": uma linha por pessoa (pedidos do mesmo nome são juntados),
+ * com as camisas que ela pediu e a quantidade total.
  */
 function gerarListaEntrega() {
   const ss = SpreadsheetApp.getActive();
   const linhas = lerItens_();
   const sh = ss.getSheetByName(ABA_ENTREGA) || ss.insertSheet(ABA_ENTREGA);
 
-  // guarda quem já foi marcado como entregue (chave: nº do pedido)
-  const entregues = {};
-  if (sh.getLastRow() > 3) {
-    sh.getRange(4, 1, sh.getLastRow() - 3, 6).getValues().forEach((r) => {
-      if (r[0] !== "" && r[5] === true) entregues[String(r[0])] = true;
-    });
-  }
-
-  const pedidos = {};
+  const chave = (n) => n.trim().replace(/\s+/g, " ").toLowerCase();
+  const pessoas = {};
   linhas.forEach((l) => {
-    const p = (pedidos[l.id] = pedidos[l.id] || { id: l.id, nome: l.nome, telefone: l.telefone, itens: [] });
+    const k = chave(l.nome);
+    const p = (pessoas[k] = pessoas[k] || { nome: l.nome.trim(), itens: [] });
     p.itens.push(l);
   });
-  const lista = Object.values(pedidos).sort((a, b) =>
-    a.nome.localeCompare(b.nome, "pt-BR", { sensitivity: "base" }) || a.id - b.id);
+  const lista = Object.values(pessoas).sort((a, b) =>
+    a.nome.localeCompare(b.nome, "pt-BR", { sensitivity: "base" }));
 
-  const descreve = (l) => `${l.qtd}× ${l.tipo} ${l.tamanho}` + (l.nomeCamisa ? ` (nome: ${l.nomeCamisa})` : "");
   const rows = lista.map((p) => {
-    const itens = p.itens.slice().sort((a, b) => ordem_(a) - ordem_(b));
-    return [p.id, p.nome, p.telefone, itens.map(descreve).join("\n"), somar_(itens), entregues[String(p.id)] === true];
+    // junta itens iguais (mesmo tipo, tamanho e nome na camisa) somando a quantidade
+    const juntos = {};
+    p.itens.forEach((l) => {
+      const k = [l.tipo, l.tamanho, l.nomeCamisa.toLowerCase()].join("|");
+      if (juntos[k]) juntos[k].qtd += l.qtd; else juntos[k] = Object.assign({}, l);
+    });
+    const itens = Object.values(juntos).sort((a, b) => ordem_(a) - ordem_(b));
+    const texto = itens.map((l) => `${l.qtd}× ${l.tipo} ${l.tamanho}` + (l.nomeCamisa ? ` (nome: ${l.nomeCamisa})` : "")).join("\n");
+    return [p.nome, texto, somar_(itens)];
   });
 
   sh.clear();
   sh.getRange(1, 1).setValue("NOVO MANTO AVIA MININU — LISTA DE ENTREGA").setFontWeight("bold").setFontSize(14);
-  sh.getRange(2, 1).setValue(`${rows.length} pedido(s) — ${somar_(linhas)} camisa(s). Gerado em ${Utilities.formatDate(new Date(), "America/Sao_Paulo", "dd/MM/yyyy HH:mm")}`);
-  sh.getRange(3, 1, 1, 6).setValues([["Pedido nº", "Nome", "Telefone", "Camisas", "Qtd", "Entregue?"]])
+  sh.getRange(2, 1).setValue(`${rows.length} pessoa(s) — ${somar_(linhas)} camisa(s). Gerado em ${Utilities.formatDate(new Date(), "America/Sao_Paulo", "dd/MM/yyyy HH:mm")}`);
+  sh.getRange(3, 1, 1, 3).setValues([["Nome", "Camisas", "Qtd"]])
     .setFontWeight("bold").setBackground("#0f1b3d").setFontColor("#ffffff");
   if (rows.length) {
-    sh.getRange(4, 1, rows.length, 6).setValues(rows).setVerticalAlignment("top");
-    sh.getRange(4, 3, rows.length, 1).setNumberFormat("@"); // telefone como texto
-    sh.getRange(4, 6, rows.length, 1).insertCheckboxes();
-    sh.getRange(4, 4, rows.length, 1).setWrap(true);
-    // pedidos com camisa de nome ficam destacados (conferir a grafia na entrega)
-    lista.forEach((p, i) => { if (p.itens.some((l) => l.nomeCamisa)) sh.getRange(4 + i, 1, 1, 6).setBackground("#fff4d6"); });
+    sh.getRange(4, 1, rows.length, 3).setValues(rows).setVerticalAlignment("top");
+    sh.getRange(4, 2, rows.length, 1).setWrap(true);
+    // quem tem camisa com nome fica destacado (conferir a grafia na entrega)
+    lista.forEach((p, i) => { if (p.itens.some((l) => l.nomeCamisa)) sh.getRange(4 + i, 1, 1, 3).setBackground("#fff4d6"); });
   }
   sh.setFrozenRows(3);
-  sh.setColumnWidths(1, 6, 90);
-  sh.setColumnWidth(2, 170);
-  sh.setColumnWidth(3, 130);
-  sh.setColumnWidth(4, 320);
+  sh.setColumnWidth(1, 200);
+  sh.setColumnWidth(2, 340);
+  sh.setColumnWidth(3, 60);
   ss.setActiveSheet(sh);
   try { SpreadsheetApp.getUi().alert("Lista gerada na aba \"Entrega\". Para PDF: Arquivo → Fazer download → PDF."); } catch (e) {}
 }
