@@ -42,6 +42,7 @@ function onOpen() {
     .addItem("Gerar relatório do fornecedor", "gerarRelatorioFornecedor")
     .addItem("Atualizar lista de devoluções", "gerarDevolucoes")
     .addItem("Gerar lista de entrega (por pessoa)", "gerarListaEntrega")
+    .addItem("Lista de entrega em imagem (PNG)", "listaEntregaImagem")
     .addSeparator()
     .addItem("Limpar todos os pedidos (zerar)", "limparPedidos")
     .addToUi();
@@ -379,14 +380,11 @@ function gerarRelatorioFornecedor() {
 }
 
 /**
- * Aba "Entrega": uma linha por pessoa (pedidos do mesmo nome são juntados),
- * com as camisas que ela pediu e a quantidade total.
+ * Pedidos juntados por pessoa (mesmo nome = mesma linha), em ordem alfabética.
+ * Cada item: { nome, itens: ["2× Tradicional G", ...], qtd, comNome }
  */
-function gerarListaEntrega() {
-  const ss = SpreadsheetApp.getActive();
+function entregaPorPessoa_() {
   const linhas = lerItens_();
-  const sh = ss.getSheetByName(ABA_ENTREGA) || ss.insertSheet(ABA_ENTREGA);
-
   const chave = (n) => n.trim().replace(/\s+/g, " ").toLowerCase();
   const pessoas = {};
   linhas.forEach((l) => {
@@ -394,31 +392,44 @@ function gerarListaEntrega() {
     const p = (pessoas[k] = pessoas[k] || { nome: l.nome.trim(), itens: [] });
     p.itens.push(l);
   });
-  const lista = Object.values(pessoas).sort((a, b) =>
-    a.nome.localeCompare(b.nome, "pt-BR", { sensitivity: "base" }));
-
-  const rows = lista.map((p) => {
-    // junta itens iguais (mesmo tipo, tamanho e nome na camisa) somando a quantidade
-    const juntos = {};
-    p.itens.forEach((l) => {
-      const k = [l.tipo, l.tamanho, l.nomeCamisa.toLowerCase()].join("|");
-      if (juntos[k]) juntos[k].qtd += l.qtd; else juntos[k] = Object.assign({}, l);
+  return Object.values(pessoas)
+    .sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR", { sensitivity: "base" }))
+    .map((p) => {
+      // junta itens iguais (mesmo tipo, tamanho e nome na camisa) somando a quantidade
+      const juntos = {};
+      p.itens.forEach((l) => {
+        const k = [l.tipo, l.tamanho, l.nomeCamisa.toLowerCase()].join("|");
+        if (juntos[k]) juntos[k].qtd += l.qtd; else juntos[k] = Object.assign({}, l);
+      });
+      const itens = Object.values(juntos).sort((a, b) => ordem_(a) - ordem_(b));
+      return {
+        nome: p.nome,
+        itens: itens.map((l) => `${l.qtd}× ${l.tipo} ${l.tamanho}` + (l.nomeCamisa ? ` (nome: ${l.nomeCamisa})` : "")),
+        qtd: somar_(itens),
+        comNome: itens.some((l) => l.nomeCamisa),
+      };
     });
-    const itens = Object.values(juntos).sort((a, b) => ordem_(a) - ordem_(b));
-    const texto = itens.map((l) => `${l.qtd}× ${l.tipo} ${l.tamanho}` + (l.nomeCamisa ? ` (nome: ${l.nomeCamisa})` : "")).join("\n");
-    return [p.nome, texto, somar_(itens)];
-  });
+}
+
+/**
+ * Aba "Entrega": uma linha por pessoa, com as camisas que ela pediu e a quantidade total.
+ */
+function gerarListaEntrega() {
+  const ss = SpreadsheetApp.getActive();
+  const lista = entregaPorPessoa_();
+  const total = lista.reduce((s, p) => s + p.qtd, 0);
+  const sh = ss.getSheetByName(ABA_ENTREGA) || ss.insertSheet(ABA_ENTREGA);
+  const rows = lista.map((p) => [p.nome, p.itens.join("\n"), p.qtd]);
 
   sh.clear();
   sh.getRange(1, 1).setValue("NOVO MANTO AVIA MININU — LISTA DE ENTREGA").setFontWeight("bold").setFontSize(14);
-  sh.getRange(2, 1).setValue(`${rows.length} pessoa(s) — ${somar_(linhas)} camisa(s). Gerado em ${Utilities.formatDate(new Date(), "America/Sao_Paulo", "dd/MM/yyyy HH:mm")}`);
+  sh.getRange(2, 1).setValue(`${rows.length} pessoa(s) — ${total} camisa(s). Gerado em ${Utilities.formatDate(new Date(), "America/Sao_Paulo", "dd/MM/yyyy HH:mm")}`);
   sh.getRange(3, 1, 1, 3).setValues([["Nome", "Camisas", "Qtd"]])
     .setFontWeight("bold").setBackground("#0f1b3d").setFontColor("#ffffff");
   if (rows.length) {
     sh.getRange(4, 1, rows.length, 3).setValues(rows).setVerticalAlignment("top");
     sh.getRange(4, 2, rows.length, 1).setWrap(true);
-    // quem tem camisa com nome fica destacado (conferir a grafia na entrega)
-    lista.forEach((p, i) => { if (p.itens.some((l) => l.nomeCamisa)) sh.getRange(4 + i, 1, 1, 3).setBackground("#fff4d6"); });
+    lista.forEach((p, i) => { if (p.comNome) sh.getRange(4 + i, 1, 1, 3).setBackground("#fff4d6"); });
   }
   sh.setFrozenRows(3);
   sh.setColumnWidth(1, 200);
@@ -426,6 +437,77 @@ function gerarListaEntrega() {
   sh.setColumnWidth(3, 60);
   ss.setActiveSheet(sh);
   try { SpreadsheetApp.getUi().alert("Lista gerada na aba \"Entrega\". Para PDF: Arquivo → Fazer download → PDF."); } catch (e) {}
+}
+
+/**
+ * Abre uma janela com a lista de entrega desenhada como imagem (PNG), pronta para
+ * baixar ou mandar no WhatsApp. A imagem é desenhada no navegador; nada fica público.
+ * Lista grande é dividida em várias imagens (uma por "página").
+ */
+function listaEntregaImagem() {
+  const lista = entregaPorPessoa_();
+  if (!lista.length) { SpreadsheetApp.getUi().alert("Ainda não há pedidos."); return; }
+  const dados = {
+    titulo: "NOVO MANTO AVIA MININU — LISTA DE ENTREGA",
+    gerado: Utilities.formatDate(new Date(), "America/Sao_Paulo", "dd/MM/yyyy HH:mm"),
+    total: lista.reduce((s, p) => s + p.qtd, 0),
+    lista,
+  };
+  const json = JSON.stringify(dados).replace(/</g, "\\u003c");
+  const html = `<!DOCTYPE html><html><head><base target="_top"><meta charset="utf-8"><style>
+    body{font-family:Arial,sans-serif;margin:12px;background:#f4f5f9}
+    .bar{margin-bottom:10px}.bar a{display:inline-block;margin:0 8px 8px 0;padding:8px 14px;background:#0f1b3d;color:#fff;border-radius:6px;text-decoration:none;font-size:14px}
+    img{width:100%;border:1px solid #ccd;margin-bottom:12px;background:#fff}p{font-size:13px;color:#445}
+  </style></head><body>
+  <p>Clique para baixar cada imagem (ou clique com o botão direito na imagem → Salvar imagem como).</p>
+  <div class="bar" id="bar"></div><div id="imgs"></div>
+  <script>
+  const D = ${json};
+  const W = 1000, PAD = 40, LH = 34, ROWPAD = 16, MAXH = 1700;
+  const F = (px, b) => (b ? "bold " : "") + px + "px Arial, sans-serif";
+  const c0 = document.createElement("canvas").getContext("2d");
+  function quebra(ctx, txt, larg) { // quebra o texto em linhas que cabem em "larg"
+    const out = []; let cur = "";
+    txt.split(" ").forEach((w) => { const t = cur ? cur + " " + w : w; if (cur && ctx.measureText(t).width > larg) { out.push(cur); cur = w; } else cur = t; });
+    if (cur) out.push(cur); return out;
+  }
+  c0.font = F(26);
+  const COLQ = 90, COLN = 300, COLC = W - 2 * PAD - COLN - COLQ;
+  const linhas = D.lista.map((p) => {
+    const ls = []; p.itens.forEach((it) => quebra(c0, it, COLC - 20).forEach((l) => ls.push(l)));
+    return { p, ls, h: Math.max(ls.length, 1) * LH + ROWPAD };
+  });
+  const paginas = []; let atual = [], h = 0;
+  linhas.forEach((l) => { if (atual.length && h + l.h > MAXH) { paginas.push(atual); atual = []; h = 0; } atual.push(l); h += l.h; });
+  if (atual.length) paginas.push(atual);
+  paginas.forEach((pg, i) => {
+    const alt = 190 + pg.reduce((s, l) => s + l.h, 0) + 40;
+    const cv = document.createElement("canvas"); cv.width = W; cv.height = alt;
+    const g = cv.getContext("2d");
+    g.fillStyle = "#fff"; g.fillRect(0, 0, W, alt);
+    g.fillStyle = "#0f1b3d"; g.font = F(30, true); g.fillText(D.titulo, PAD, 55);
+    g.fillStyle = "#445"; g.font = F(20);
+    g.fillText(D.lista.length + " pessoa(s) · " + D.total + " camisa(s) · " + D.gerado + (paginas.length > 1 ? " · parte " + (i + 1) + "/" + paginas.length : ""), PAD, 90);
+    let y = 115; g.fillStyle = "#0f1b3d"; g.fillRect(PAD, y, W - 2 * PAD, 44);
+    g.fillStyle = "#fff"; g.font = F(24, true);
+    g.fillText("Nome", PAD + 12, y + 31); g.fillText("Camisas", PAD + COLN + 12, y + 31); g.fillText("Qtd", PAD + COLN + COLC + 12, y + 31);
+    y += 44;
+    pg.forEach((l) => {
+      if (l.p.comNome) { g.fillStyle = "#fff4d6"; g.fillRect(PAD, y, W - 2 * PAD, l.h); }
+      g.fillStyle = "#111"; g.font = F(26, true);
+      quebra(g, l.p.nome, COLN - 20).slice(0, 2).forEach((t, k) => g.fillText(t, PAD + 12, y + 28 + k * LH));
+      g.font = F(26); l.ls.forEach((t, k) => g.fillText(t, PAD + COLN + 12, y + 28 + k * LH));
+      g.font = F(26, true); g.fillText(String(l.p.qtd), PAD + COLN + COLC + 12, y + 28);
+      y += l.h; g.fillStyle = "#d5d9e6"; g.fillRect(PAD, y - 1, W - 2 * PAD, 1);
+    });
+    const url = cv.toDataURL("image/png");
+    const nome = "lista-entrega" + (paginas.length > 1 ? "-" + (i + 1) : "") + ".png";
+    const a = document.createElement("a"); a.href = url; a.download = nome; a.textContent = "Baixar " + nome;
+    document.getElementById("bar").appendChild(a);
+    const im = new Image(); im.src = url; document.getElementById("imgs").appendChild(im);
+  });
+  </script></body></html>`;
+  SpreadsheetApp.getUi().showModalDialog(HtmlService.createHtmlOutput(html).setWidth(760).setHeight(640), "Lista de entrega (imagem)");
 }
 
 function lerItens_() {
