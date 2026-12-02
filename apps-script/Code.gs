@@ -463,43 +463,55 @@ function listaEntregaImagem() {
   <div class="bar" id="bar"></div><div id="imgs"></div>
   <script>
   const D = ${json};
-  const W = 1000, PAD = 40, LH = 34, ROWPAD = 16, MAXH = 1700;
-  const F = (px, b) => (b ? "bold " : "") + px + "px Arial, sans-serif";
+  const W = 1080, PAD = 36, TW = W - 2 * PAD;
+  const CN = 48, CNOME = 330, CQ = 90, CC = TW - CN - CNOME - CQ; // #, nome, camisas, qtd
+  const FN = 28, FI = 26, LH = 36, VP = 16, MAXH = 1900;
+  const NAVY = "#0f1b3d", FONT = "Arial, Helvetica, sans-serif";
+  const F = (px, b) => (b ? "bold " : "") + px + "px " + FONT;
   const c0 = document.createElement("canvas").getContext("2d");
-  function quebra(ctx, txt, larg) { // quebra o texto em linhas que cabem em "larg"
+  function quebra(ctx, txt, larg) { // quebra por palavra; palavra longa demais é cortada por letra
     const out = []; let cur = "";
-    txt.split(" ").forEach((w) => { const t = cur ? cur + " " + w : w; if (cur && ctx.measureText(t).width > larg) { out.push(cur); cur = w; } else cur = t; });
+    const cabe = (t) => ctx.measureText(t).width <= larg;
+    txt.split(" ").forEach((w) => {
+      while (!cabe(w)) { let i = w.length; while (i > 1 && !cabe(w.slice(0, i))) i--; if (cur) { out.push(cur); cur = ""; } out.push(w.slice(0, i)); w = w.slice(i); }
+      const t = cur ? cur + " " + w : w;
+      if (cur && !cabe(t)) { out.push(cur); cur = w; } else cur = t;
+    });
     if (cur) out.push(cur); return out;
   }
-  c0.font = F(26);
-  const COLQ = 90, COLN = 300, COLC = W - 2 * PAD - COLN - COLQ;
-  const linhas = D.lista.map((p) => {
-    const ls = []; p.itens.forEach((it) => quebra(c0, it, COLC - 20).forEach((l) => ls.push(l)));
-    return { p, ls, h: Math.max(ls.length, 1) * LH + ROWPAD };
+  const linhas = D.lista.map((p, idx) => {
+    c0.font = F(FN, true); const nl = quebra(c0, p.nome, CNOME - 24);
+    c0.font = F(FI); const il = []; p.itens.forEach((it) => quebra(c0, it, CC - 24).forEach((l) => il.push(l)));
+    return { p, n: idx + 1, nl, il, h: Math.max(nl.length, il.length, 1) * LH + 2 * VP };
   });
   const paginas = []; let atual = [], h = 0;
   linhas.forEach((l) => { if (atual.length && h + l.h > MAXH) { paginas.push(atual); atual = []; h = 0; } atual.push(l); h += l.h; });
   if (atual.length) paginas.push(atual);
   paginas.forEach((pg, i) => {
-    const alt = 190 + pg.reduce((s, l) => s + l.h, 0) + 40;
+    const HEAD = 150, TH = 48, alt = HEAD + TH + pg.reduce((s, l) => s + l.h, 0) + 70;
     const cv = document.createElement("canvas"); cv.width = W; cv.height = alt;
-    const g = cv.getContext("2d");
+    const g = cv.getContext("2d"); g.textBaseline = "alphabetic";
     g.fillStyle = "#fff"; g.fillRect(0, 0, W, alt);
-    g.fillStyle = "#0f1b3d"; g.font = F(30, true); g.fillText(D.titulo, PAD, 55);
-    g.fillStyle = "#445"; g.font = F(20);
-    g.fillText(D.lista.length + " pessoa(s) · " + D.total + " camisa(s) · " + D.gerado + (paginas.length > 1 ? " · parte " + (i + 1) + "/" + paginas.length : ""), PAD, 90);
-    let y = 115; g.fillStyle = "#0f1b3d"; g.fillRect(PAD, y, W - 2 * PAD, 44);
-    g.fillStyle = "#fff"; g.font = F(24, true);
-    g.fillText("Nome", PAD + 12, y + 31); g.fillText("Camisas", PAD + COLN + 12, y + 31); g.fillText("Qtd", PAD + COLN + COLC + 12, y + 31);
-    y += 44;
-    pg.forEach((l) => {
-      if (l.p.comNome) { g.fillStyle = "#fff4d6"; g.fillRect(PAD, y, W - 2 * PAD, l.h); }
-      g.fillStyle = "#111"; g.font = F(26, true);
-      quebra(g, l.p.nome, COLN - 20).slice(0, 2).forEach((t, k) => g.fillText(t, PAD + 12, y + 28 + k * LH));
-      g.font = F(26); l.ls.forEach((t, k) => g.fillText(t, PAD + COLN + 12, y + 28 + k * LH));
-      g.font = F(26, true); g.fillText(String(l.p.qtd), PAD + COLN + COLC + 12, y + 28);
-      y += l.h; g.fillStyle = "#d5d9e6"; g.fillRect(PAD, y - 1, W - 2 * PAD, 1);
+    g.fillStyle = NAVY; g.font = F(34, true); g.fillText("NOVO MANTO AVIA MININU", PAD, 58);
+    g.font = F(26, true); g.fillText("Lista de entrega" + (paginas.length > 1 ? " — parte " + (i + 1) + " de " + paginas.length : ""), PAD, 96);
+    g.fillStyle = "#556"; g.font = F(20);
+    g.fillText(D.lista.length + " pessoas  •  " + D.total + " camisas  •  gerado em " + D.gerado, PAD, 128);
+    let y = HEAD; g.fillStyle = NAVY; g.fillRect(PAD, y, TW, TH);
+    g.fillStyle = "#fff"; g.font = F(22, true);
+    g.fillText("#", PAD + 12, y + 32); g.fillText("NOME", PAD + CN + 12, y + 32); g.fillText("CAMISAS", PAD + CN + CNOME + 12, y + 32);
+    g.textAlign = "right"; g.fillText("QTD", PAD + TW - 16, y + 32); g.textAlign = "left";
+    y += TH;
+    pg.forEach((l, k) => {
+      g.fillStyle = l.p.comNome ? "#fff1c7" : (k % 2 ? "#f3f5fb" : "#ffffff"); g.fillRect(PAD, y, TW, l.h);
+      const base = y + VP + 26;
+      g.fillStyle = "#778"; g.font = F(20); g.fillText(String(l.n), PAD + 12, base);
+      g.fillStyle = "#111"; g.font = F(FN, true); l.nl.forEach((t, j) => g.fillText(t, PAD + CN + 12, base + j * LH));
+      g.font = F(FI); l.il.forEach((t, j) => g.fillText(t, PAD + CN + CNOME + 12, base + j * LH));
+      g.font = F(FN, true); g.textAlign = "right"; g.fillText(String(l.p.qtd), PAD + TW - 16, base); g.textAlign = "left";
+      y += l.h; g.fillStyle = "#d5d9e6"; g.fillRect(PAD, y - 1, TW, 1);
     });
+    g.strokeStyle = "#c3c9dc"; g.lineWidth = 2; g.strokeRect(PAD, HEAD, TW, y - HEAD);
+    g.fillStyle = "#778"; g.font = F(18); g.fillText("Linha amarela = tem camisa com nome (conferir a grafia na entrega)", PAD, y + 36);
     const url = cv.toDataURL("image/png");
     const nome = "lista-entrega" + (paginas.length > 1 ? "-" + (i + 1) : "") + ".png";
     const a = document.createElement("a"); a.href = url; a.download = nome; a.textContent = "Baixar " + nome;
