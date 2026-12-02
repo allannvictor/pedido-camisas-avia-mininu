@@ -29,6 +29,7 @@ const ABA_PEDIDOS = "Pedidos";
 const ABA_RESUMO = "Resumo";
 const ABA_FORNECEDOR = "Fornecedor";
 const ABA_DEVOLUCOES = "Devoluções";
+const ABA_ENTREGA = "Entrega";
 const CABECALHO = ["Data", "Pedido nº", "Nome", "Telefone", "Tipo", "Tamanho", "Qtd", "Nome na camisa", "Valor final", "Pago?", "Comprovante", "Observação", "Valor pago (Pix)", "A devolver"];
 // colunas (1 = A): E=Tipo F=Tamanho G=Qtd H=Nome na camisa I=Valor final (preço atual)
 // J=Pago? K=Comprovante L=Observação M=Valor pago (o que a pessoa pagou no Pix) N=A devolver (M - I)
@@ -40,6 +41,7 @@ function onOpen() {
     .createMenu("Pedido")
     .addItem("Gerar relatório do fornecedor", "gerarRelatorioFornecedor")
     .addItem("Atualizar lista de devoluções", "gerarDevolucoes")
+    .addItem("Gerar lista de entrega (por pessoa)", "gerarListaEntrega")
     .addSeparator()
     .addItem("Limpar todos os pedidos (zerar)", "limparPedidos")
     .addToUi();
@@ -374,6 +376,59 @@ function gerarRelatorioFornecedor() {
   sh.setColumnWidth(5, 180);
   ss.setActiveSheet(sh);
   try { SpreadsheetApp.getUi().alert("Relatório gerado na aba \"Fornecedor\". Para PDF: Arquivo → Fazer download → PDF."); } catch (e) {}
+}
+
+/**
+ * Aba "Entrega": uma linha por pedido (pessoa), com as camisas que ela pediu,
+ * telefone e a caixinha "Entregue?". A marcação é mantida ao atualizar a lista.
+ */
+function gerarListaEntrega() {
+  const ss = SpreadsheetApp.getActive();
+  const linhas = lerItens_();
+  const sh = ss.getSheetByName(ABA_ENTREGA) || ss.insertSheet(ABA_ENTREGA);
+
+  // guarda quem já foi marcado como entregue (chave: nº do pedido)
+  const entregues = {};
+  if (sh.getLastRow() > 3) {
+    sh.getRange(4, 1, sh.getLastRow() - 3, 6).getValues().forEach((r) => {
+      if (r[0] !== "" && r[5] === true) entregues[String(r[0])] = true;
+    });
+  }
+
+  const pedidos = {};
+  linhas.forEach((l) => {
+    const p = (pedidos[l.id] = pedidos[l.id] || { id: l.id, nome: l.nome, telefone: l.telefone, itens: [] });
+    p.itens.push(l);
+  });
+  const lista = Object.values(pedidos).sort((a, b) =>
+    a.nome.localeCompare(b.nome, "pt-BR", { sensitivity: "base" }) || a.id - b.id);
+
+  const descreve = (l) => `${l.qtd}× ${l.tipo} ${l.tamanho}` + (l.nomeCamisa ? ` (nome: ${l.nomeCamisa})` : "");
+  const rows = lista.map((p) => {
+    const itens = p.itens.slice().sort((a, b) => ordem_(a) - ordem_(b));
+    return [p.id, p.nome, p.telefone, itens.map(descreve).join("\n"), somar_(itens), entregues[String(p.id)] === true];
+  });
+
+  sh.clear();
+  sh.getRange(1, 1).setValue("NOVO MANTO AVIA MININU — LISTA DE ENTREGA").setFontWeight("bold").setFontSize(14);
+  sh.getRange(2, 1).setValue(`${rows.length} pedido(s) — ${somar_(linhas)} camisa(s). Gerado em ${Utilities.formatDate(new Date(), "America/Sao_Paulo", "dd/MM/yyyy HH:mm")}`);
+  sh.getRange(3, 1, 1, 6).setValues([["Pedido nº", "Nome", "Telefone", "Camisas", "Qtd", "Entregue?"]])
+    .setFontWeight("bold").setBackground("#0f1b3d").setFontColor("#ffffff");
+  if (rows.length) {
+    sh.getRange(4, 1, rows.length, 6).setValues(rows).setVerticalAlignment("top");
+    sh.getRange(4, 3, rows.length, 1).setNumberFormat("@"); // telefone como texto
+    sh.getRange(4, 6, rows.length, 1).insertCheckboxes();
+    sh.getRange(4, 4, rows.length, 1).setWrap(true);
+    // pedidos com camisa de nome ficam destacados (conferir a grafia na entrega)
+    lista.forEach((p, i) => { if (p.itens.some((l) => l.nomeCamisa)) sh.getRange(4 + i, 1, 1, 6).setBackground("#fff4d6"); });
+  }
+  sh.setFrozenRows(3);
+  sh.setColumnWidths(1, 6, 90);
+  sh.setColumnWidth(2, 170);
+  sh.setColumnWidth(3, 130);
+  sh.setColumnWidth(4, 320);
+  ss.setActiveSheet(sh);
+  try { SpreadsheetApp.getUi().alert("Lista gerada na aba \"Entrega\". Para PDF: Arquivo → Fazer download → PDF."); } catch (e) {}
 }
 
 function lerItens_() {
